@@ -1,10 +1,12 @@
 # 潘陳志孝（ZhiXiao）
 
-**Biz Engineer（商務工程師）｜Backend Engineer（後端工程師）**
+**Biz Engineer（商務工程師）｜Backend Engineer（後端工程師）｜AI & 測試自動化**
 
-專注於 **Python / FastAPI 後端系統開發、關聯式資料庫設計、AI / LLM 服務整合與雲端自動化部署**，同時具備將商業需求轉化為技術架構與線上產品原型的實務經驗。
+**繁體中文** · [English](README.en.md)
 
-[職能定位](#職能定位) · [專案作品](#專案作品) · [技術棧](#技術棧) · [開發原則](#開發原則) · [聯絡方式](#聯絡方式)
+國立臺中科技大學資訊工程系大四應屆畢業生，專注於 **Python / FastAPI 後端系統開發、關聯式資料庫設計、AI / LLM 服務整合、自動化測試（pytest）與雲端 CI/CD 部署**，同時具備將商業需求轉化為技術架構與線上產品原型的實務經驗。
+
+[職能定位](#職能定位) · [專案作品](#專案作品) · [技術棧](#技術棧) · [學歷與獲獎](#學歷與獲獎) · [聯絡方式](#聯絡方式)
 
 ---
 
@@ -121,6 +123,14 @@ Client (Flutter Web / Mobile)
 
 ---
 
+## 學歷與獲獎
+
+- **國立臺中科技大學（National Taichung University of Science and Technology）** — 資訊工程系 學士（大四應屆畢業生）
+- **僑務委員會「學行優良僑生獎學金」** — 連續兩年獲獎（113 學年、114 學年）
+- **國立臺中科技大學 學期學業成績第 2 名** — 獲頒「前三名獎學金」（112 學年第 2 學期、114 學年第 1 學期）
+
+---
+
 ## 開發原則
 
 - **需求與邊界先行**：實作前先釐清業務目標、使用流程與例外邊界，避免過度設計或因規格模糊造成後期返工。
@@ -131,7 +141,8 @@ Client (Flutter Web / Mobile)
 
 ## 聯絡方式
 
-目前正在尋求 **Biz Engineer** 與 **Backend Engineer** 相關職位，歡迎針對專案技術細節、後端架構或職務機會進一步交流：
+目前正在尋求 **Biz Engineer**、**Backend Engineer** 或 **AI 測試自動化** 相關職位，歡迎針對專案技術細節、後端架構或職務機會進一步交流：
 
+- **Email**：[zhixiaoo10@gmail.com](mailto:zhixiaoo10@gmail.com)
 - **GitHub**：[github.com/zhixiao10](https://github.com/zhixiao10)
 - **線上作品展示**：[TrustCircle Live Demo](https://trustcircle-gufn.onrender.com/)

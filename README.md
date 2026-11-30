@@ -1,128 +1,137 @@
 # 潘陳志孝（ZhiXiao）
 
-你好，我是潘陳志孝，目前在找 **Biz Engineer（商務工程師）** 或 **Backend Engineer（後端工程師）** 的機會。
+**Biz Engineer（商務工程師）｜Backend Engineer（後端工程師）**
 
-我平常寫程式比較習慣先搞清楚「這東西是給誰用、卡在哪裡、上線後怎麼維運」，再來決定要開什麼資料表、切幾支 API、要不要上雲端推論。這也是為什麼我同時投遞後端工程師與商務工程師的原因：我很享受把系統架構寫穩、把 API 跟資料庫設計乾淨，同時也很在意技術決策背後的成本、使用情境跟跨團隊溝通。
+專注於 **Python / FastAPI 後端系統開發、關聯式資料庫設計、AI / LLM 服務整合與雲端自動化部署**，同時具備將商業需求轉化為技術架構與線上產品原型的實務經驗。
 
-過去做過的專案以 **Python / FastAPI 後端開發、PostgreSQL / SQLAlchemy 資料庫設計、LLM 服務整合與 Docker / CI/CD 部署** 為主，也有寫過 Flutter 串接和 ESP8266 嵌入式系統。下面整理了三個比較具代表性的專案，把當時為什麼這樣設計、實作細節和踩過的坑都寫清楚，方便你直接了解我的開發方式。
-
----
-
-## 專案作品詳細介紹
-
-### 1. TrustCircle：即時防詐偵測、四代理鑑識與家屬聯防系統
-
-- **程式碼**：[github.com/zhixiao10/TrustCircle](https://github.com/zhixiao10/TrustCircle)
-- **線上展示**：[trustcircle-gufn.onrender.com](https://trustcircle-gufn.onrender.com/)
-- **主要技術**：Python、FastAPI、WebSocket、SQLAlchemy 2.0、PostgreSQL（JSONB）/ SQLite、Llama-3-Taiwan-70B、Flutter、ONNX、pytest、Render
-
-#### 為什麼做這個專案，以及產品面的取捨
-台灣針對長輩的電話和簡訊詐騙，大多靠「地檢署、檢察官、監管帳戶、偵查不公開」這類話術在幾分鐘內製造恐慌。傳統靠事後通報更新黑名單，往往錢都匯出去了才攔截到。
-
-設計 TrustCircle 時，我們把情境拆成三件事來解決：第一，通話或簡訊進來的當下就要能給出即時風險分數，而且不能因為等雲端 LLM 回應就卡住畫面；第二，不能只跳一個「這是詐騙」的紅字，要能把可疑句子跟理由拆出來，讓長輩跟家屬看得懂；第三，如果使用者真的進入高風險通話，要讓家屬端收得到狀態，甚至可以切換成 AI 代接來拖延時間、套出對方的人頭帳號或釣魚連結。
-
-#### 後端架構與關鍵實作
-
-**1. 雙路徑即時偵測（WebSocket 快路徑 + 節流雲端分析）**  
-在 `backend/app/routers/ws.py` 裡實作了 `/ws/v1/stream-detect` 端點。前端把通話逐字稿一段一段送進來後，後端會先累積在該通連線的 `buffer` 裡，讓語境可以連貫起來，馬上跑一次本地規則評分（`risk_engine.py`），立刻回傳 `FAST_PATH_SIGNAL` 給前端更新風險分數、顏色和警示層級：
-- **0–29 分**：靜默監控，不打擾使用者操作
-- **30–59 分**：跳出提醒通知，背景開始緩衝紀錄
-- **60 分以上**：觸發高風險警示介面（Overlay HUD）與掛斷引導，同時連動家屬警示設定
-
-比較耗時的多代理 LLM 鑑識分析（`run_llm_forensics`）則用節流機制開背景 `asyncio.Task` 非同步執行，資料庫寫入也包進 `asyncio.to_thread` 避免阻塞 FastAPI 的 event loop，算完再透過同一條 WebSocket 主動推 `XAI_REPORT` 回去。
-
-**2. 四代理 XAI 分析與「同格式離線降級（Fallback）」**  
-雲端鑑識走 OpenAI-compatible 介面串接 `Llama-3-Taiwan-70B`，把詐騙證據拆成四個角色回傳固定 JSON 結構：
-- `CLCA`：辨識冒充的公家機關或單位（像是地檢署、刑事局、健保署、金管會、監理站，甚至抓出台灣根本不會用的「公安局」這類境外用語）
-- `FFLA`：抓出金流與高風險要求（監管帳戶、ATM、點數、OTP、釣魚連結，並用正規表達式抽出銀行帳號）
-- `SEBA`：分析心理施壓手段（偵查不公開、恐嚇收押、隔離家屬）
-- `TILA`：評估語氣緊迫程度（`urgency_rating`）與時間軸上的高風險原句（`red_flag_timeline`）
-
-這段比較重要的工程考量是降級機制。因為推論端點可能逾時、或者展示環境沒放 `HF_API_TOKEN`，所以另外寫了一套完整的規則式分析器當 fallback，輸出欄位跟 LLM 版本維持一模一樣的 JSON Schema。這樣就算完全離線，前端畫面跟 API 契約也不會爆掉。
-
-**3. 情境式 AI 誘捕對話（Scambaiting）**  
-針對高風險來電，後端提供 `/api/v1/scambaiting/start`、`/{code}/turn`、`/{code}/summary` 和 `/{code}/report-165` 一整套流程。系統會扮演 72 歲退休長輩「陳阿伯」，根據詐騙方剛講的話回應，刻意用找老花眼鏡、操作網銀很慢這類對話拖延時間，再透過 slot-filling 狀態機追蹤還沒拿到的「人頭銀行與帳號」或「釣魚網址」並引導對方說出來，最後整理成可回報 165 反詐騙的摘要。這段同樣做了 LLM 與狀態機兩層實作，就算沒開外部 API 也能完整跑完流程。
-
-**4. 資料庫模型、API 設計與測試**  
-資料庫用 SQLAlchemy 2.0 建了 5 張表：`users`、`family_relationships`、`detection_sessions`、`xai_reports`、`scambaiting_intel`，全部採 UUID 主鍵並設好 `CASCADE` 關聯。裡面像快訊摘要、XAI 報告和誘捕情報這類半結構化欄位，刻意用 `JSON().with_variant(JSONB(), "postgresql")` 來定義，讓開發階段用 SQLite 零設定就能啟動，部署到正式環境換成 PostgreSQL 就會自動切換成原生 `JSONB`。
-
-除了 WebSocket 之外，REST API（`/api/v1/*`）也涵蓋了單次分析（`/analyze`）、歷史紀錄查詢與清除（`/sessions`）、24 小時各通路統計（`/metrics/24h`）、家屬看板（`/family/{guardian_id}`）與雙語偏好切換（`zh-TW` / `en-US`）。專案內附了 12 支 `pytest` 自動化測試驗證風險分數邊界、WebSocket 串流、誘捕流程與回應格式，並把 API 參考、資料庫 Schema、Flutter 架構和部署方式都寫成獨立文件，目前也已部署在 Render 上可以直接打開試用。
+[職能定位](#職能定位) · [專案作品](#專案作品) · [技術棧](#技術棧) · [開發原則](#開發原則) · [聯絡方式](#聯絡方式)
 
 ---
 
-### 2. Lingora（Lingoa）：AI 多語互動學習平台
+## 關於我
 
-- **程式碼**：[github.com/heliost2002/Lingoa](https://github.com/heliost2002/Lingoa)
-- **主要技術**：Python、FastAPI、PostgreSQL 16、SQLAlchemy、JWT / bcrypt、Ollama（Llama 3）、Flutter、Docker Compose、Nginx、AWS EC2 + ALB、GitHub Actions
+你好，我是潘陳志孝，目前正在尋求 **Biz Engineer** 或 **Backend Engineer** 相關職位。
 
-#### 產品脈絡與成本思考
-做 Lingora 的起點很單純：身邊很多人背了很多單字，真的要開口聊天還是講不出來。所以系統沒有做成傳統題庫，而是分成四個使用模式：12 種生活與職場類別的自由主題對話、可以隨點查字的互動故事閱讀、對齊歐洲語言框架（CEFR A1–C1）的階梯式課程，以及即時文法分析與改錯，並搭配語音轉文字（STT）和依 CEFR 等級調整語速的朗讀（TTS），支援英文、繁中、日文、韓文、法文、德文、西班牙文、越南文等多語切換。
-
-商業跟維運面上一個很大的決定是「LLM 要不要直接叫外部付費 API」。語言學習平台每一次對話、翻譯、文法糾錯都是高頻呼叫，如果全打商業 API，流量起來後每個月的 token 費用會很難控管，也會有使用者對話資料外送的疑慮。因此這個架構改走地端自架 **Ollama（Llama 3）**，搭配 NVIDIA GPU 容器部署，並設定 `OLLAMA_KEEP_ALIVE=-1` 讓模型常駐記憶體，省去每次冷啟動載入的時間。
-
-#### 後端架構與踩坑紀錄
-
-**1. 模組化分層與身分驗證**  
-後端程式放在 `backend/app/`，依照職責拆成 `modules/auth`、`modules/lessons`、`api/v1/routes/chat.py` 以及 `shared/`（設定檔、DB session、JWT 工具）。帳號系統完整實作註冊（`/auth/register`）、登入（`/auth/login`）、個人資料（`/auth/me`）、修改密碼（`/auth/change-password`）和刪除帳號（`/auth/delete`），密碼用 `bcrypt` 雜湊，身分驗證走 `PyJWT` Bearer Token，資料存取層則以 `SqlUserRepository` 抽離出來。服務啟動時除了檢查資料庫連線，還會自動確認 `users` 表有沒有 `native_language`、`target_language`、`is_onboarded` 等欄位，減少不同開發環境剛拉下來就缺欄位報錯的狀況。
-
-**2. 兩階段 LLM 對話流程與 CJK 輸出修正**  
-`POST /api/v1/chat` 是整個後端最複雜的一支 API。收到請求後，後端會先從 JWT 查資料庫裡該使用者的母語與目標語言（request payload 只當備援），接著透過 `httpx` 對 Ollama 做兩階段生成：先把使用者輸入的句子翻成目標語言，再依對方的 CEFR 等級（A1–C1）用導師口吻產生對應難度的簡短回覆。
-
-實際測試繁體中文、日文、韓文時遇到兩個很真實的問題：一是模型容易寫出很像課本的僵硬語氣，二是偶爾會在主回覆裡偷塞羅馬拼音或漢語拼音。後來我們在後端針對 `zh-Hant`、`ja`、`ko` 補了口語風格提示（`_CASUAL_STYLE_HINTS`）與原生文字限制（`_NATIVE_SCRIPT_HINTS`），並在偵測到輸出不符合原生字元時自動觸發一次強制轉換重試；同時把拼音獨立拆成 `translated_prompt_phonetic` 與 `reply_phonetic` 欄位（繁中給漢語拼音、日文給 romaji、韓文給 Revised Romanization），讓前端排版跟發音輔助都能穩定顯示。如果 Ollama 斷線或逾時，後端會統一轉成 `HTTP 502` 並附上可排查的錯誤訊息。
-
-**3. Docker 容器化、AWS 部署與 GitHub Actions CI/CD**  
-環境切分為 `docker-compose.dev.yml`（開發熱重載）與 `docker-compose.prod.yml`（FastAPI 後端 + PostgreSQL 16 + 啟用 NVIDIA GPU 的 Ollama 容器）。正式機流量走 `AWS ALB + ACM（HTTPS） → EC2 Nginx（Port 80）`，由 Nginx 直接吐 Flutter Web 靜態檔案，並把 `/api/` 反向代理到 `127.0.0.1:8000`，ALB Target Group 則定期打 `/health` 做健康檢查。
-
-自動化部署透過 `.github/workflows/ci.yml` 與 `cd.yml` 串起來：每次推 PR 會先跑後端 import 檢查、Flutter 靜態分析、Web 建置與 Compose 語法驗證；合併到 `main` 後，CD workflow 會鎖定 `cd-main` concurrency group 防止併發覆蓋，透過 SSH 進 EC2 拉最新程式碼、重建容器，並且用迴圈最多輪詢 40 次 `/health` 確認後端真的起來了才算部署成功。另外也在 `docs/` 裡寫了一整套繁中後端文件與維運 Runbook，整理 502、401、DB 啟動競態、ALB 503 的實際排查步驟。
+在專案開發過程中，我習慣先釐清業務情境、使用流程與系統限制，再著手規劃資料模型、API 規格與部署架構。過去的開發經驗涵蓋即時串流後端、地端大型語言模型（LLM）整合、容器化 CI/CD 部署，以及資源受限環境下的嵌入式 HTTP 服務設計。我重視系統在真實環境中的穩定度、容錯能力與維運成本，也習慣透過清晰的技術文件降低工程與跨部門協作的溝通門檻。
 
 ---
 
-### 3. ESP8266 迷你智慧鋼琴：嵌入式軟硬體整合與網頁控制系統
+## 職能定位
 
-- **程式碼**：[github.com/heliost2002/EmbeddedSystemProject](https://github.com/heliost2002/EmbeddedSystemProject)
-- **主要技術**：C++、ESP8266（Arduino / PlatformIO）、LittleFS、ESP8266WebServer、RESTful API / JSON、HTML / CSS / JavaScript
-
-#### 在資源受限環境裡做前後端分離的收穫
-前面兩個專案跑在雲端伺服器或 Docker 上，資源相對寬裕；這個專案則是直接把整個系統塞進一顆記憶體跟算力都很有限的 **ESP8266** 微控制器裡。寫完這個專案最大的收穫，是對「非阻塞程式設計、狀態管理、HTTP 輪詢開銷跟低層級除錯」有了非常具體的體感。
-
-#### 系統拆解與技術細節
-
-**1. 非阻塞軟體音訊合成器（ADSR 包絡 + 顫音）**  
-硬體端接了 7 顆實體琴鍵（對應 C–B，262 Hz 到 493 Hz）和一顆蜂鳴器（GPIO 16），程式用 PlatformIO 以 C++ 開發。在微控制器上如果直接用 `delay()` 控制音符長度，整個按鍵掃描跟 HTTP 伺服器都會直接卡死。因此我們在 `src/main.cpp` 裡設計了 `SynthState` 結構和 `updateSynth(nowMs, nowUs)`，完全靠毫秒與微秒時間戳記驅動主迴圈，在發聲的同時即時計算 **ADSR 音量包絡（`computeEnvelopeLevel`）** 與 **顫音效果（`vibPhase`）**，不阻塞網路連線也不會漏掉按鍵事件。
-
-**2. 多模式有限狀態機設計**  
-一台小鋼琴要支援手動彈奏、錄音回放、三階段教學（單音／隨機音符／完整歌曲）、10 題聽力測驗、內建歌曲播放、分段歌曲練習和三種難度的音符下落節奏遊戲，如果全部寫成一堆全域旗標很容易互撞。專案裡用清楚的列舉（`RunMode`、`TutorialPhase`、`PracticePhase`、`SpeedMode`）搭配各自獨立的狀態結構管理，每次切換模式都會統一呼叫 `stopAutoPlayers()` 與 `stopSynth()` 清乾淨舊狀態；像分段練習模式就特地拆出 `PRACTICE_PHRASE_CHANGE` 等待階段，避免換句時把使用者的前一個按鍵誤判成下一句的錯誤輸入。
-
-**3. 裝置端 HTTP Server、REST API 與 LittleFS 檔案系統**  
-ESP8266 本身就是後端，在 Port 80 開了 `ESP8266WebServer`，對外提供超過 20 支 RESTful API（包含初始化資料 `/api/data`、琴鍵觸發 `/note` 與 `/release`、系統狀態 `/status`、以及 `/tutorial/*`、`/ear/*`、`/mozart/*`、`/practice/*`、`/record/*` 等控制端點），統一用 JSON 交換狀態。
-
-前端介面（`index.html`、`style.css`、`app.js`）直接燒錄在板子內建的 **LittleFS** 檔案系統裡，由 `serveFileWithEncoding()` 負責讀取與回傳，並優先提供 `.gz` 壓縮檔來減少 Flash 讀取與傳輸負擔；使用者錄下的演奏也會轉成 `RecordEvent`（頻率 + 持續毫秒數）寫進 LittleFS 保存與回放。瀏覽器端則刻意不裝框架、用純 JS 搭配 `AbortController` 設 5 秒逾時與調校過的輪詢間隔，避免把微控制器的連線打爆。
-
----
-
-## 技術能力整理
-
-| 面向 | 實際用過的技術與工具 |
+| 目標職位 | 核心能力與專案實務 |
 | --- | --- |
-| **後端開發** | Python、FastAPI、RESTful API 設計、WebSocket 即時通訊、asyncio 非同步任務、JWT / bcrypt 身分驗證、pytest |
-| **資料庫** | PostgreSQL（含 JSONB）、SQLAlchemy 2.0、SQLite、關聯建模與跨環境相容設計 |
-| **AI / LLM 整合** | Ollama（地端部署）、Hugging Face / OpenAI-compatible API、Prompt 輸出防呆與重試、規則式 Fallback 降級設計、ONNX 推論整合 |
-| **部署與維運** | Docker / Docker Compose、Nginx 反向代理、GitHub Actions（CI/CD）、AWS EC2 / ALB、Render、健康檢查與 Runbook 撰寫 |
-| **前端與跨領域** | Flutter / Dart、HTML / CSS / JavaScript、C++（ESP8266 / PlatformIO / LittleFS） |
+| **Backend Engineer** | 熟悉 Python / FastAPI 模組化架構、RESTful API 與 WebSocket 即時串流開發、PostgreSQL（JSONB）/ SQLAlchemy 2.0 資料庫設計、JWT / bcrypt 身分驗證、LLM 非同步整合與降級容錯機制，並具備 Docker Compose、Nginx、AWS EC2 / ALB 與 GitHub Actions CI/CD 實作經驗。 |
+| **Biz Engineer** | 具備從使用者痛點與商業成本切入系統設計的能力，例如在防詐系統中設計風險分級與家屬聯防機制、在語言學習平台評估商用 API 費用與隱私而導入地端 Ollama 推論。擅長將需求收斂為可執行的 API 契約、資料庫 Schema、維運手冊與可互動展示的線上版本。 |
 
 ---
 
-## 我在意的開發細節
+## 專案作品
 
-- **先把問題和邊界講清楚**：動手前習慣先畫出資料流、狀態轉換和異常情境，確認這個功能要解的到底是技術問題還是流程問題。
-- **系統要能承受「不照劇本走」**：外部 LLM 可能會逾時、剛上線時資料庫可能還沒 ready、微控制器連線可能中斷或沒回應，所以寫後端時會把 fallback、health check、timeout 跟清楚的錯誤碼當成基本配備。
-- **文件是寫給未來的自己跟隊友看的**：API 怎麼打、環境變數有哪些、502 或 401 要從哪裡查，寫進 repo 裡就能幫團隊省下很多來回確認的時間。
+### 1. TrustCircle｜即時全通路防詐偵測與多代理鑑識平台
+
+| 專案資訊 | 內容 |
+| --- | --- |
+| **Repository** | [github.com/zhixiao10/TrustCircle](https://github.com/zhixiao10/TrustCircle) |
+| **Live Demo** | [trustcircle-gufn.onrender.com](https://trustcircle-gufn.onrender.com/) |
+| **核心技術** | `Python` `FastAPI` `WebSocket` `SQLAlchemy 2.0` `PostgreSQL (JSONB)` `SQLite` `Llama-3-Taiwan-70B` `Flutter` `ONNX` `pytest` `Render` |
+
+#### 專案背景與產品設計考量
+台灣針對高齡族群的電信與簡訊詐騙，多半透過「地檢署、檢察官、監管帳戶、偵查不公開」等話術在短時間內製造心理壓力；傳統事後更新黑名單的方式往往無法在通話當下即時阻斷風險。
+
+在規劃 TrustCircle 時，系統重點放在三個實際需求：其一，通話與簡訊輸入必須具備毫秒級的即時風險回饋，不能因等待雲端 LLM 推論而延遲介面警示；其二，風險判定需要提供可解釋的依據，讓使用者與家屬能理解可疑之處；其三，在未配置外部推論金鑰或雲端服務異常時，核心功能仍須維持完整運作。
+
+#### 系統資料流
+```text
+Flutter App (語音逐字稿 / 簡訊 / 網址)
+   ├── WebSocket (/ws/v1/stream-detect) ──► 即時規則引擎評分 ──► FAST_PATH_SIGNAL
+   │                                       └── 非同步節流排程 ──► Llama-3-Taiwan-70B / 規則式 Fallback ──► XAI_REPORT
+   └── REST API (/api/v1/*) ──────────────► 會話紀錄 / 24h 統計 / 家屬聯防 / AI 誘捕對話 ──► PostgreSQL / SQLite
+```
+
+#### 核心後端實作
+- **雙路徑 WebSocket 串流偵測（`backend/app/routers/ws.py`）**：連線建立後於記憶體維護累計對話緩衝（`buffer`），確保前後語境連續；每次收到逐字稿片段即透過 `risk_engine.py` 計算風險並即時回傳 `FAST_PATH_SIGNAL`，依分數區間（`0–29` 靜默監控、`30–59` 提醒通知、`60–100` 高風險警示與家屬聯防）觸發對應行為。較耗時的雲端鑑識分析則採節流控制並透過 `asyncio.Task` 非同步執行，資料庫寫入以 `asyncio.to_thread` 隔離，避免阻塞 FastAPI event loop。
+- **四代理 XAI 鑑識與同格式降級機制（`xai_service.py`）**：透過 OpenAI-compatible 介面串接 `Llama-3-Taiwan-70B`，將證據結構化為四項分析模組：`CLCA`（辨識冒充機關，涵蓋地檢署、刑事局、健保署、金管會及境外用語「公安局」）、`FFLA`（識別匯款、ATM、OTP、釣魚連結並擷取銀行帳號）、`SEBA`（心理施壓與隔離話術）與 `TILA`（語氣緊迫度與 `red_flag_timeline` 原句時間軸）。針對外部端點逾時或離線情境，另外實作輸出相同 JSON Schema 的規則式分析器，確保前端解析與 API 契約不受影響。
+- **情境式 AI 誘捕與 165 通報流程（`scambaiting.py`）**：提供 `/api/v1/scambaiting/start`、`/{code}/turn`、`/{code}/summary` 及 `/{code}/report-165` 端點。系統以退休長輩角色（「陳阿伯」）與詐騙者周旋，透過 slot-filling 狀態機追蹤尚未取得的關鍵情報（人頭銀行帳號、釣魚網址）並引導對方提供，最後彙整為通報摘要；同樣具備 LLM 與狀態機雙重路徑。
+- **跨環境資料庫設計與自動化測試（`models.py`、`tests/test_api.py`）**：以 SQLAlchemy 2.0 建立 `users`、`family_relationships`、`detection_sessions`、`xai_reports`、`scambaiting_intel` 共 5 張核心資料表，採用 UUID 主鍵與 `CASCADE` 關聯，半結構化欄位透過 `JSON().with_variant(JSONB(), "postgresql")` 實作，使本地開發可直接運行 SQLite、正式環境無縫切換至 PostgreSQL JSONB。全系統涵蓋 `/analyze`、`/sessions`、`/metrics/24h`、`/family/{guardian_id}`、雙語設定（`zh-TW` / `en-US`）等 REST API，附有 12 項 `pytest` 自動化測試與完整技術文件（API、資料庫、架構與部署指南），並已部署於 Render 提供線上展示。
 
 ---
 
-## 聯絡與交流
+### 2. Lingora（Lingoa）｜AI 多語互動語言學習平台
 
-目前正在尋找 **Biz Engineer** 與 **Backend Engineer** 的職位機會。如果你對上面的專案實作有興趣，或想聊聊後端架構、AI 系統整合與產品開發，歡迎直接透過 GitHub 聯絡我：
+| 專案資訊 | 內容 |
+| --- | --- |
+| **Repository** | [github.com/heliost2002/Lingoa](https://github.com/heliost2002/Lingoa) |
+| **核心技術** | `Python` `FastAPI` `PostgreSQL 16` `SQLAlchemy` `JWT / bcrypt` `Ollama (Llama 3)` `Flutter` `Docker Compose` `Nginx` `AWS EC2 / ALB` `GitHub Actions` |
+
+#### 專案背景與商業架構決策
+多數語言學習工具以單字記憶或固定題庫為主，學習者難以銜接至真實口語對話。Lingora 將學習體驗拆分為四個核心模組：12 類主題自由對話、互動故事逐句閱讀與即時查詞、對齊歐洲語言框架（CEFR A1–C1）的結構化課程，以及即時文法與詞彙分析；並結合語音輸入（STT）與依 CEFR 等級調整語速的語音朗讀（TTS），支援英、繁中、日、韓、法、德、西、越共 8 種語言。
+
+在架構規劃階段，考量對話、翻譯與文法批改屬於高頻 LLM 請求，若全面依賴商用雲端 API，隨使用量成長將面臨高昂 Token 成本與資料外流風險。因此系統採用自架 **Ollama（Llama 3）** 搭配 NVIDIA GPU 容器推論，並配置 `OLLAMA_KEEP_ALIVE=-1` 使模型常駐記憶體以消除冷啟動延遲。
+
+#### 部署與流量架構
+```text
+Client (Flutter Web / Mobile)
+   └── HTTPS ──► AWS ALB + ACM ──► EC2 Nginx (Port 80)
+                                      ├── Static Files ──► Flutter Web Release
+                                      └── /api/* ────────► FastAPI Container (Port 8000)
+                                                              ├── PostgreSQL 16 (帳號 / 課程 / 語言偏好)
+                                                              └── Ollama GPU Container (Port 11434)
+```
+
+#### 核心後端與維運實作
+- **模組化後端與帳號驗證（`backend/app/`）**：依職責切分為 `modules/auth`、`modules/lessons`、`api/v1/routes/chat.py` 與 `shared/` 共用層。帳號模組透過 `SqlUserRepository` 封裝資料存取，完整實作 `/auth/register`、`/auth/login`、`/auth/me`、`/auth/change-password` 與 `/auth/delete`，採用 `bcrypt` 雜湊密碼與 `PyJWT` Bearer Token 驗證。服務啟動時會執行資料庫連線檢查，並自動補齊 `users` 資料表中的 `native_language`、`target_language` 與 `is_onboarded` 欄位。
+- **兩階段 LLM 對話流程與 CJK 輸出品質控管（`routes/chat.py`）**：`POST /api/v1/chat` 會優先依據 JWT 對應的資料庫語言設定（payload 僅作為 fallback），以 `httpx` 呼叫 Ollama 進行兩階段生成：先將輸入翻譯為目標語言，再依 CEFR 等級提示（`_LEVEL_HINTS`）生成合適難度的導師回覆。針對繁體中文、日文與韓文實測中容易出現語氣過於書面或夾雜羅馬拼音的問題，後端導入了口語風格提示（`_CASUAL_STYLE_HINTS`）與原生文字約束（`_NATIVE_SCRIPT_HINTS`），於偵測輸出不符目標字元集時自動觸發轉換重試，並獨立輸出拼音輔助欄位（漢語拼音、romaji、Revised Romanization）。當 Ollama 異常或逾時時，統一回傳 `HTTP 502` 以利前端處理與問題追蹤。
+- **容器化環境與 GitHub Actions CI/CD（`.github/workflows/`）**：分離 `docker-compose.dev.yml` 與 `docker-compose.prod.yml`（整合 FastAPI、PostgreSQL 16 與啟用 GPU 資源預留的 Ollama 服務）。CI 流程於每次 push / PR 自動執行後端相依套件安裝與模組匯入檢查、`flutter analyze`、Web 發行建置及 Compose 語法驗證；CD 流程設定 `cd-main` concurrency group 防止併發部署衝突，透過 SSH 更新 EC2 服務後以迴圈最多輪詢 40 次 `/health` 確認服務就緒，並同步建置與發布前端靜態檔案至 Nginx。此外，於 `docs/` 維護完整的繁中後端文件與維運 Runbook，涵蓋 502、401、DB 啟動競態與 ALB 503 的標準排查流程。
+
+---
+
+### 3. ESP8266 迷你智慧鋼琴｜嵌入式軟硬體整合與網頁互動系統
+
+| 專案資訊 | 內容 |
+| --- | --- |
+| **Repository** | [github.com/heliost2002/EmbeddedSystemProject](https://github.com/heliost2002/EmbeddedSystemProject) |
+| **核心技術** | `C++` `ESP8266 (Arduino / PlatformIO)` `LittleFS` `ESP8266WebServer` `RESTful API / JSON` `HTML / CSS / JavaScript` |
+
+#### 專案特色與工程價值
+相較於雲端後端環境，本專案將完整的前後端分離系統部署於記憶體與運算資源高度受限的 **ESP8266** 微控制器中。在單核心無多執行緒排程的限制下，系統必須同時處理實體按鍵掃描、軟體音訊合成、遊戲狀態更新與 HTTP 請求回應，提供了對底層時序控制、狀態機設計與通訊開銷最佳化的紮實實戰經驗。
+
+#### 系統架構流
+```text
+實體 7 鍵輸入 (GPIO) ──┐
+                       ├──► ESP8266 主迴圈 (非阻塞 FSM + ADSR 音訊合成) ──► 蜂鳴器 (GPIO 16)
+瀏覽器 UI (Pure JS) ◄──┴──► ESP8266WebServer (Port 80, REST / JSON) ◄────► LittleFS (靜態檔案 .gz / 錄音檔)
+```
+
+#### 核心技術實作
+- **非阻塞軟體音訊合成器（`src/main.cpp`、`include/piano_config.h`）**：整合 7 顆實體琴鍵（C–B，262 Hz–493 Hz）與蜂鳴器（GPIO 16）。為避免傳統 `delay()` 阻塞主迴圈導致按鍵漏判或網頁無回應，設計 `SynthState` 狀態結構與 `updateSynth(nowMs, nowUs)`，以毫秒與微秒時間戳記驅動音訊輸出，即時計算 **ADSR 音量包絡（`computeEnvelopeLevel`）** 與 **顫音效果（`vibPhase`）**，維持音色表現與系統即時回應。
+- **多模式有限狀態機（FSM）管理**：系統支援手動彈奏、錄音回放、三階段教學（單音／隨機音符／完整歌曲）、10 題聽力測驗、內建歌曲播放、分段歌曲練習與三種難度的音符下落節奏遊戲。透過 `RunMode`、`TutorialPhase`、`PracticePhase` 與 `SpeedMode` 列舉搭配獨立狀態結構管理流程，模式切換時統一由 `stopAutoPlayers()` 與 `stopSynth()` 重置狀態，並於分段練習加入 `PRACTICE_PHRASE_CHANGE` 緩衝階段，防止樂句切換時的誤觸判定。
+- **裝置端 HTTP Server 與 LittleFS 檔案管理**：於 ESP8266 上運行 `ESP8266WebServer`（Port 80），提供超過 20 支 RESTful JSON 端點（`/api/data`、`/note`、`/release`、`/status`、`/tutorial/*`、`/ear/*`、`/mozart/*`、`/practice/*`、`/record/*` 等）。前端靜態資源（`index.html`、`style.css`、`app.js`）燒錄於內建 **LittleFS** 檔案系統，由 `serveFileWithEncoding()` 優先提供 `.gz` 壓縮檔以降低 Flash 讀取與網路傳輸負載；錄音資料則以 `RecordEvent`（頻率與持續毫秒數）序列化寫入 LittleFS 保存與回放。前端以純 JavaScript 實作，搭配 `AbortController` 5 秒請求逾時保護與最佳化後的輪詢週期，維持低記憶體環境下的連線穩定度。
+
+---
+
+## 技術棧
+
+| 技術領域 | 熟悉工具與實務經驗 |
+| --- | --- |
+| **後端與 API 開發** | Python、FastAPI、RESTful API、WebSocket、asyncio 非同步處理、JWT / bcrypt 身分驗證、pytest 自動化測試 |
+| **資料庫與建模** | PostgreSQL（含 JSONB）、SQLAlchemy 2.0、SQLite、關聯式 Schema 設計與雙環境相容配置 |
+| **AI / LLM 工程整合** | Ollama 地端推論部署、Hugging Face / OpenAI-compatible API、輸出驗證與重試機制、規則式 Fallback 降級設計、ONNX 推論流程整合 |
+| **基礎設施與部署** | Docker / Docker Compose、Nginx 反向代理、GitHub Actions（CI/CD）、AWS EC2 / ALB、Render、健康檢查與維運 Runbook |
+| **前端與嵌入式整合** | Flutter / Dart、HTML / CSS / JavaScript、C++（ESP8266 / PlatformIO / LittleFS） |
+
+---
+
+## 開發原則
+
+- **需求與邊界先行**：實作前先釐清業務目標、使用流程與例外邊界，避免過度設計或因規格模糊造成後期返工。
+- **預設異常必然發生**：面對外部 API 逾時、資料庫啟動競態或資源受限裝置連線中斷等情境，將降級策略、逾時控制、健康檢查與明確錯誤碼納入基本架構。
+- **文件即交付成果**：在專案中同步維護 API 規格、資料庫結構、部署步驟與排查手冊，提升團隊協作效率與系統長期可維護性。
+
+---
+
+## 聯絡方式
+
+目前正在尋求 **Biz Engineer** 與 **Backend Engineer** 相關職位，歡迎針對專案技術細節、後端架構或職務機會進一步交流：
 
 - **GitHub**：[github.com/zhixiao10](https://github.com/zhixiao10)
-- **線上展示**：[TrustCircle Live Demo](https://trustcircle-gufn.onrender.com/)
+- **線上作品展示**：[TrustCircle Live Demo](https://trustcircle-gufn.onrender.com/)
